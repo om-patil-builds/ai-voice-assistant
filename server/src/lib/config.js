@@ -19,4 +19,5 @@ export const config = {
   maxAudioSizeMb: parseInt(process.env.MAX_AUDIO_SIZE_MB || '25', 10),
   rateLimitWindowMs: parseInt(process.env.RATE_LIMIT_WINDOW_MS || '60000', 10), // 1 minute
   rateLimitMaxRequests: parseInt(process.env.RATE_LIMIT_MAX_REQUESTS || '60', 10),
+  maxDailyTurnsPerUser: parseInt(process.env.MAX_DAILY_TURNS_PER_USER || '15', 10),
 };

@@ -2,6 +2,7 @@ import { SessionController } from './sessionController.js';
 import { parseVoiceCommand, COMMANDS } from './commandParser.js';
 import { normalizeTechTerms } from './techTermNormalizer.js';
 import { detectLanguage } from './languageDetector.js';
+import { UsageLimiter, buildQuotaKey } from './usageLimiter.js';
 import { streamChatCompletion, streamContinuationCompletion } from '../../providers/groqLlm.js';
 import { logger } from '../../lib/logger.js';
 
@@ -49,7 +50,7 @@ export class TurnManager {
    * @param {'text'|'audio'} [params.inputType='text']
    * @param {function(Object): void} params.sendEvent
    */
-  async startTurn({ sessionId, turnId, text, inputType = 'text', language, sendEvent }) {
+  async startTurn({ sessionId, clientIp = null, turnId, text, inputType = 'text', language, sendEvent }) {
     if (!text || !text.trim()) return;
 
     // Deduplicate rapid duplicate turn requests for the same turnId
@@ -74,7 +75,38 @@ export class TurnManager {
     // 1. Abort any previous active turn
     this.abortActiveTurn(sessionId);
 
-    // 2. Initialize new turn state
+    // 2. Check standalone voice command FIRST (commands don't consume daily chat quota)
+    const command = parseVoiceCommand(cleanText);
+    if (command) {
+      await SessionController.saveUserMessage(sessionId, turnId, cleanText);
+      sendEvent({
+        type: 'user_transcript',
+        turnId,
+        text: cleanText,
+        language: detectedLang,
+        isFinal: true,
+      });
+      await this.handleCommand({ command, sessionId, turnId, sendEvent });
+      return;
+    }
+
+    // 3. Enforce per-user daily chat limit (15/15 default) before creating message or calling LLM
+    const quotaKey = buildQuotaKey({ clientIp, sessionId });
+    const quotaResult = await UsageLimiter.consumeTurn(quotaKey);
+    sendEvent({ type: 'quota_update', ...quotaResult });
+    if (!quotaResult.allowed) {
+      logger.warn('Daily user chat limit reached', { quotaKey, used: quotaResult.used, limit: quotaResult.limit });
+      sendEvent({
+        type: 'error',
+        code: 'DAILY_LIMIT_REACHED',
+        message: `Daily chat limit reached (${quotaResult.used}/${quotaResult.limit}). Please try again tomorrow.`,
+        quota: quotaResult,
+      });
+      sendEvent({ type: 'status', state: 'IDLE' });
+      return;
+    }
+
+    // 4. Initialize new turn state
     const abortController = new AbortController();
     const turnState = {
       turnId,
@@ -91,7 +123,7 @@ export class TurnManager {
     };
     this.activeTurns.set(sessionId, turnState);
 
-    // 3. Save user message to database
+    // 5. Save user message to database
     await SessionController.saveUserMessage(sessionId, turnId, cleanText);
 
     // Emit user_transcript confirmation event for this turn
@@ -103,14 +135,7 @@ export class TurnManager {
       isFinal: true,
     });
 
-    // 4. Check for standalone voice command
-    const command = parseVoiceCommand(cleanText);
-    if (command) {
-      await this.handleCommand({ command, sessionId, turnId, sendEvent });
-      return;
-    }
-
-    // 5. Send server status: THINKING
+    // 6. Send server status: THINKING
     await SessionController.updateStatus(sessionId, 'THINKING');
     sendEvent({ type: 'status', state: 'THINKING' });
 

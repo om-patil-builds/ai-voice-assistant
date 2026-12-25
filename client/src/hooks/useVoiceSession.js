@@ -69,6 +69,12 @@ export function useVoiceSession() {
     firstTokenLatencyMs: null,
     ttsLatencyMs: null,
   });
+  const [quota, setQuota] = useState({
+    used: 0,
+    limit: 15,
+    remaining: 15,
+    unlimited: false,
+  });
 
   const activeTurnIdRef = useRef(null);
   const activeTurnSeqRef = useRef(0);
@@ -81,6 +87,11 @@ export function useVoiceSession() {
   const isListeningRef = useRef(false);
   const messagesRef = useRef([]);
   const sttLanguageRef = useRef(sttLanguage);
+  const quotaRef = useRef(quota);
+
+  useEffect(() => {
+    quotaRef.current = quota;
+  }, [quota]);
 
   useEffect(() => {
     sttLanguageRef.current = sttLanguage;
@@ -126,6 +137,9 @@ export function useVoiceSession() {
           const restoredMsgs = Array.isArray(sessionData.messages) ? sessionData.messages : [];
           if (restoredMsgs.length > 0) {
             setMessages(restoredMsgs);
+          }
+          if (sessionData.quota) {
+            setQuota(sessionData.quota);
           }
           if (sessionData.pausedResponse) {
             const pr = sessionData.pausedResponse;
@@ -471,10 +485,19 @@ export function useVoiceSession() {
     }
     lastSubmittedTurnRef.current = { text: trimmedText, timestamp: now };
 
-    // Check for standalone voice command FIRST
+    // Check for standalone voice command FIRST (commands don't consume daily quota)
     const command = parseVoiceCommand(trimmedText);
     if (command) {
       handleVoiceCommand(command);
+      return;
+    }
+
+    // Enforce client-side pre-check if daily limit (15/15) is already exhausted
+    const currentQuota = quotaRef.current;
+    if (currentQuota && !currentQuota.unlimited && currentQuota.limit > 0 && currentQuota.remaining <= 0) {
+      setErrorMessage(
+        `Daily chat limit reached (${currentQuota.used}/${currentQuota.limit}). Please try again tomorrow.`
+      );
       return;
     }
 
@@ -555,6 +578,7 @@ export function useVoiceSession() {
         const result = await apiClient.uploadAudio(blob, 'speech.wav', {
           signal: controller.signal,
           language: sttLanguageRef.current,
+          sessionId: sessionIdRef.current,
         });
         const transcript = result?.transcript?.trim();
 
@@ -859,9 +883,34 @@ export function useVoiceSession() {
       }
     });
 
+    // Handle daily user quota updates
+    const unsubQuota = socketClient.on('quota_update', (data) => {
+      if (typeof data.limit === 'number') {
+        setQuota({
+          used: data.used ?? 0,
+          limit: data.limit,
+          remaining: data.remaining ?? Math.max(0, data.limit - (data.used ?? 0)),
+          unlimited: Boolean(data.unlimited),
+          resetsAt: data.resetsAt,
+        });
+      }
+    });
+
     // Handle server error events
     const unsubError = socketClient.on('error', (data) => {
+      if (data.quota) {
+        setQuota(data.quota);
+      }
       setErrorMessage(data.message || 'An error occurred during voice session.');
+      if (data.code === 'DAILY_LIMIT_REACHED') {
+        setStatus(isListeningRef.current ? SESSION_STATES.LISTENING : SESSION_STATES.IDLE);
+        if (activeTurnIdRef.current) {
+          const rejectedId = activeTurnIdRef.current;
+          activeTurnIdRef.current = null;
+          setMessages((prev) => prev.filter((msg) => msg.turnId !== rejectedId));
+        }
+        return;
+      }
       setStatus(SESSION_STATES.ERROR);
       if (activeTurnIdRef.current) {
         const currentActiveId = activeTurnIdRef.current;
@@ -882,6 +931,7 @@ export function useVoiceSession() {
       unsubUserTranscript();
       unsubTurnComplete();
       unsubStatus();
+      unsubQuota();
       unsubError();
       socketClient.disconnect();
     };
@@ -929,6 +979,7 @@ export function useVoiceSession() {
     silenceTimeoutMs,
     pausedResponse,
     telemetry,
+    quota,
     ttsVolume,
     ttsRate,
     voices,

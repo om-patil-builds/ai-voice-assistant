@@ -14,6 +14,7 @@ export function App() {
     silenceTimeoutMs,
     pausedResponse,
     telemetry,
+    quota,
     ttsVolume,
     ttsRate,
     voices,
@@ -94,6 +95,7 @@ export function App() {
           errorMessage={errorMessage}
           onDismissError={dismissError}
           telemetry={telemetry}
+          quota={quota}
           hasPausedResponse={Boolean(pausedResponse)}
           onContinue={handleContinueResponse}
         />
@@ -102,6 +104,7 @@ export function App() {
         <Chat
           messages={messages}
           status={status}
+          quota={quota}
           onRepeat={handleRepeatMessageText}
           onSuggestionClick={(prompt) => startTurnWithText(prompt, 'text')}
         />

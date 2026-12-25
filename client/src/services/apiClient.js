@@ -51,14 +51,21 @@ export class ApiClient {
     }
 
     try {
+      const headers = {};
+      if (options.sessionId) {
+        headers['x-session-id'] = options.sessionId;
+      }
+
       const response = await fetch(`${this.baseUrl}/api/transcriptions`, {
         method: 'POST',
+        headers,
         body: formData,
         signal: options.signal,
       });
 
       if (response.status === 429) {
-        throw new Error('Rate limit exceeded (429). Please wait a moment before speaking again.');
+        const errorBody = await response.json().catch(() => ({}));
+        throw new Error(errorBody.message || 'Rate limit exceeded (429). Please wait a moment before speaking again.');
       }
 
       if (!response.ok) {

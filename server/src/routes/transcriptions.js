@@ -1,6 +1,7 @@
 import express from 'express';
 import multer from 'multer';
 import { transcribeAudio } from '../providers/groqStt.js';
+import { UsageLimiter, extractClientIp, buildQuotaKey } from '../modules/voice/usageLimiter.js';
 import { config } from '../lib/config.js';
 import { logger } from '../lib/logger.js';
 import { ValidationError, RateLimitError } from '../lib/errors.js';
@@ -85,6 +86,18 @@ router.post('/', rateLimitMiddleware, handleAudioUpload, async (req, res, next) 
       return res.status(400).json({
         error: 'Bad Request',
         message: 'Audio data is empty or invalid.',
+      });
+    }
+
+    const sessionId = req.headers['x-session-id'] || req.body?.sessionId || null;
+    const quotaKey = buildQuotaKey({ clientIp: extractClientIp(req), sessionId });
+    const sttQuota = await UsageLimiter.checkAndConsumeStt(quotaKey);
+    if (!sttQuota.allowed) {
+      return res.status(429).json({
+        error: 'Too Many Requests',
+        code: 'DAILY_LIMIT_REACHED',
+        message: `Daily chat limit reached (${sttQuota.used}/${sttQuota.limit}). Please try again tomorrow.`,
+        quota: sttQuota,
       });
     }
 

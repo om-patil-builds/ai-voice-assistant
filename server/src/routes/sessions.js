@@ -1,5 +1,6 @@
 import express from 'express';
 import { SessionController } from '../modules/voice/sessionController.js';
+import { UsageLimiter, extractClientIp, buildQuotaKey } from '../modules/voice/usageLimiter.js';
 import { logger } from '../lib/logger.js';
 
 const router = express.Router();
@@ -33,7 +34,11 @@ router.get('/:id', async (req, res) => {
       };
     }
 
-    return res.status(200).json(sessionData);
+    const quota = await UsageLimiter.getQuotaStatus(
+      buildQuotaKey({ clientIp: extractClientIp(req), sessionId: id })
+    );
+
+    return res.status(200).json({ ...sessionData, quota });
   } catch (err) {
     logger.error('Error fetching session', err);
     return res.status(500).json({

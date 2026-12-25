@@ -1,6 +1,7 @@
 import { WebSocketServer, WebSocket } from 'ws';
 import { TurnManager } from '../modules/voice/turnManager.js';
 import { latestActiveSessionId } from '../routes/sessions.js';
+import { UsageLimiter, extractClientIp, buildQuotaKey } from '../modules/voice/usageLimiter.js';
 import { logger } from '../lib/logger.js';
 
 export function initVoiceGateway(httpServer) {
@@ -33,6 +34,7 @@ export function initVoiceGateway(httpServer) {
       sessionId = req.headers['x-session-id'] || latestActiveSessionId || 'default_session';
     }
 
+    const clientIp = extractClientIp(req);
     connectionSessionMap.set(ws, sessionId);
 
     // Heartbeat setup
@@ -52,8 +54,11 @@ export function initVoiceGateway(httpServer) {
       }
     };
 
-    // Emit initial status IDLE
+    // Emit initial status IDLE and current daily quota
     sendEvent({ type: 'status', state: 'IDLE' });
+    UsageLimiter.getQuotaStatus(buildQuotaKey({ clientIp, sessionId }))
+      .then((quota) => sendEvent({ type: 'quota_update', ...quota }))
+      .catch(() => {});
 
     // Handle incoming messages
     ws.on('message', async (raw) => {
@@ -83,6 +88,7 @@ export function initVoiceGateway(httpServer) {
 
             await turnManager.startTurn({
               sessionId,
+              clientIp,
               turnId,
               seq,
               text,

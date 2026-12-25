@@ -10,6 +10,7 @@ import ttsRouter from './src/routes/tts.js';
 import { initVoiceGateway } from './src/ws/voiceGateway.js';
 
 const app = express();
+app.set('trust proxy', 1);
 const server = http.createServer(app);
 
 // Cross-Origin Resource Sharing

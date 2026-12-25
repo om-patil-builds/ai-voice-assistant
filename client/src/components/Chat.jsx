@@ -8,6 +8,7 @@ import { useEffect, useRef } from 'react';
 export function Chat({
   messages = [],
   status,
+  quota = null,
   onRepeat,
   onSuggestionClick,
 }) {
@@ -35,6 +36,34 @@ export function Chat({
             Experience lightning-fast conversational voice with instant barge-in.
             Speak naturally, interrupt anytime, and say <em>"continue"</em> to resume.
           </p>
+
+          {quota && !quota.unlimited && quota.limit > 0 && (
+            <div
+              id="daily-limit-notice"
+              className="telemetry-pill"
+              style={{
+                marginTop: '0.65rem',
+                padding: '0.4rem 0.75rem',
+                fontSize: '0.8rem',
+                display: 'inline-block',
+                ...(quota.remaining <= 0
+                  ? { color: '#f87171', borderColor: 'rgba(239, 68, 68, 0.4)', background: 'rgba(239, 68, 68, 0.1)' }
+                  : {}),
+              }}
+            >
+              {quota.remaining > 0
+                ? `Daily Limit: ${quota.remaining} of ${quota.limit} free chats left today (refreshes daily${
+                    quota.resetsAt
+                      ? ` at ${new Date(quota.resetsAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+                      : ''
+                  })`
+                : `Daily Limit Reached (0/${quota.limit} left). Your ${quota.limit} chats refresh daily${
+                    quota.resetsAt
+                      ? ` at ${new Date(quota.resetsAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+                      : ''
+                  }.`}
+            </div>
+          )}
 
           <div className="suggestions-grid">
             <span className="suggestions-title">Try asking:</span>

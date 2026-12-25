@@ -9,6 +9,7 @@ export function Status({
   errorMessage,
   onDismissError,
   telemetry = {},
+  quota = null,
   hasPausedResponse = false,
   onContinue,
 }) {
@@ -85,6 +86,28 @@ export function Status({
             <span className="indicator-dot"></span>
             <span className="indicator-text">{connectionStatus}</span>
           </div>
+
+          {/* Daily per-user chat quota */}
+          {quota && !quota.unlimited && quota.limit > 0 && (
+            <span
+              id="quota-badge"
+              className="telemetry-pill"
+              style={
+                quota.remaining <= 0
+                  ? { color: '#f87171', borderColor: 'rgba(239, 68, 68, 0.4)' }
+                  : quota.remaining <= 3
+                  ? { color: '#fbbf24', borderColor: 'rgba(245, 158, 11, 0.4)' }
+                  : undefined
+              }
+              title={`Used ${quota.used} of ${quota.limit} daily chats. Refreshes daily${
+                quota.resetsAt
+                  ? ` at ${new Date(quota.resetsAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+                  : ''
+              }.`}
+            >
+              Daily Limit: {quota.remaining}/{quota.limit} left
+            </span>
+          )}
 
           {/* Telemetry latency metrics */}
           {telemetry.sttLatencyMs && (
