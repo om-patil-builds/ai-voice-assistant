@@ -172,11 +172,11 @@ export const TECH_TERM_PATTERNS = [
     replacement: 'Express.js',
   },
   {
-    pattern: /(?:रि[एअॅ]क्ट\s+नेटिव)/gi,
+    pattern: /(?:रि(?:ए|अॅ|ॲ)क्ट\s+नेटिव)/gi,
     replacement: 'React Native',
   },
   {
-    pattern: /(?:रि[एअॅ]क्ट\s*(?:डॉट\s*)?जे[\s.]*एस)/gi,
+    pattern: /(?:रि(?:ए|अॅ|ॲ)क्ट\s*(?:डॉट\s*)?जे[\s.]*एस)/gi,
     replacement: 'React.js',
   },
   {
@@ -220,6 +220,32 @@ export function normalizeTechTerms(text) {
   normalized = normalized.replace(/\s{2,}/g, ' ').trim();
 
   return normalized;
+}
+
+const MARATHI_TRANSCRIPT_FIXES = [
+  { pattern: /(?:महराटी|महराठि|मराथी)/g, replacement: 'मराठी' },
+  { pattern: /(?:महराथित|महराठित|मराठित|मराथित)/g, replacement: 'मराठीत' },
+  { pattern: /(?:समझते|समस्ते)/g, replacement: 'समजते' },
+  { pattern: /महिती/g, replacement: 'माहिती' },
+  { pattern: /(?:मर्न|मर्ण)\s*(?:स्कार्ट|स्टाक|स्टैक)/g, replacement: 'MERN Stack' },
+  { pattern: /स्टाक/g, replacement: 'स्टॅक' },
+  { pattern: /(?:रियक्ट|रीएक्ट)\s*(?:डॉट\s*)?जे[\s.]*एस/g, replacement: 'React.js' },
+];
+
+/**
+ * Applies Marathi-specific orthographic fixes ONLY for Marathi ('mr') transcripts,
+ * leaving Hindi and English transcripts untouched.
+ *
+ * @param {string} text
+ * @returns {string}
+ */
+export function normalizeMarathiTranscript(text) {
+  if (!text || typeof text !== 'string') return '';
+  let out = text;
+  for (const { pattern, replacement } of MARATHI_TRANSCRIPT_FIXES) {
+    out = out.replace(pattern, replacement);
+  }
+  return out.replace(/\s{2,}/g, ' ').trim();
 }
 
 /**

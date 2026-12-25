@@ -25,7 +25,8 @@ const MARATHI_DEVANAGARI_WORDS = new Set([
   'होते', 'होती', 'होता', 'होतो', 'झाले', 'झाली', 'झाला', 'झालेला', 'झालेलं',
   'नमस्कार', 'धन्यवाद', 'कृपया', 'मित्रा', 'छान', 'बरोबर', 'होय', 'स्टॅक', 'करायचे', 'असावे',
   'पुढे', 'बोला', 'थांबा', 'थांब', 'परत', 'पुन्हा', 'सुरू', 'ठेवा',
-  'आपण', 'वापरून', 'वापर', 'शकतो', 'शकते', 'शकतात', 'करणे', 'करायला', 'होईल', 'करणार', 'करतो', 'करते', 'माहिती', 'देऊ'
+  'आपण', 'वापरून', 'वापर', 'शकतो', 'शकते', 'शकतात', 'करणे', 'करायला', 'होईल', 'करणार', 'करतो', 'करते', 'माहिती', 'देऊ',
+  'तुला', 'नसेल', 'मराठी', 'मराठीत', 'बोलू', 'समजते', 'कळते'
 ]);
 
 // Marathi distinctive suffixes (when attached or tokenized)
@@ -48,11 +49,12 @@ const HINDI_SUFFIX_REGEX = /(?:के|की|का|को|से|में|प�
 
 // Romanized Marathi words (Maranglish)
 const MARATHI_ROMANIZED_WORDS = new Set([
-  'aahe', 'ahe', 'aahet', 'ahet', 'nahi', 'nahit', 'kay', 'kasa', 'kashi', 'kase', 'kasaa',
-  'kuthe', 'kadhi', 'kashala', 'mala', 'tula', 'aamhala', 'tumhala', 'tyala', 'tila',
-  'sanga', 'saanga', 'mhanje', 'mhanjhe', 'baddal', 'badal', 'vishayi', 'shikaycha', 'karaycha',
+  'aahe', 'ahe', 'ahi', 'aahet', 'ahet', 'nahi', 'naahi', 'nahit', 'kay', 'kaay', 'kasa', 'kashi', 'kase', 'kasaa',
+  'kuthe', 'kadhi', 'kashala', 'kon', 'kone', 'konti', 'mala', 'tula', 'aamhala', 'tumhala', 'tyala', 'tila',
+  'sanga', 'saanga', 'sang', 'mhanje', 'mhanjhe', 'baddal', 'badal', 'vishayi', 'shikaycha', 'karaycha',
   'zhale', 'zhaali', 'zhala', 'namaskar', 'mahiti', 'karto', 'karte', 'ahes', 'thamba', 'thamb',
-  'pudhe', 'bola', 'punha', 'parat', 'theva', 'suru'
+  'pudhe', 'bola', 'punha', 'parat', 'theva', 'suru', 'marathi', 'marathit', 'nasel', 'bolu', 'shakto', 'samajte',
+  'aapan', 'apan', 'bharata', 'bharatacha', 'pradhan', 'pantapradhan', 'prandtapradhahn', 'rajdhani'
 ]);
 
 // Romanized Hindi words (Hinglish)
@@ -198,4 +200,34 @@ export function detectLanguage(text, sttHint = null) {
 
   // Default to English
   return 'en';
+}
+
+const GUJARATI_SCRIPT_REGEX = /[\u0A80-\u0AFF]/;
+const MARATHI_MISLABELED_LANGS = new Set(['gu', 'gujarati', 'kok', 'konkani', 'ne', 'nepali', 'sa', 'sanskrit']);
+const WHISPER_MARATHI_ARTIFACT_REGEX =
+  /(?:महराटी|महराथित|महराठित|मराथी|मराठित|मराठीत|मराठी|जुला|दरापन|शक्तों|शक्तोगा|नसल|समस्ते)/;
+const MARATHI_CUE_REGEX =
+  /(?:\u0933|तुला|नसेल|आपण|आहे|आहेत|काय|कसे|कसा|कशी|म्हणजे|बद्दल|सांगा|सांग|बोलू|शकतो|शकते|समजते|माहिती)/;
+const HINDI_EXCLUSIVE_CUE_REGEX =
+  /(?:अगर|आपको|कोई|दिक्कत|क्या|हम|हैं|मुझे|बताओ|बताइए|कैसे|आती|करते)/;
+
+/**
+ * Checks whether an initial STT output likely came from Marathi speech
+ * (including cases where Whisper mislabeled Marathi as Hindi/Gujarati or transliterated it).
+ * Returns false for pure English and pure Hindi so other languages are untouched.
+ *
+ * @param {string} text
+ * @param {string|null} [sttLanguage]
+ * @returns {boolean}
+ */
+export function isLikelyMarathiSpeech(text, sttLanguage = null) {
+  if (!text || typeof text !== 'string' || !text.trim()) return false;
+  const rawLang = typeof sttLanguage === 'string' ? sttLanguage.toLowerCase().trim() : '';
+  if (normalizeLanguageCode(sttLanguage) === 'mr') return true;
+  if (MARATHI_MISLABELED_LANGS.has(rawLang)) return true;
+  if (GUJARATI_SCRIPT_REGEX.test(text)) return true;
+  if (detectLanguage(text, sttLanguage) === 'mr') return true;
+  if (WHISPER_MARATHI_ARTIFACT_REGEX.test(text)) return true;
+  if (MARATHI_CUE_REGEX.test(text) && !HINDI_EXCLUSIVE_CUE_REGEX.test(text)) return true;
+  return false;
 }

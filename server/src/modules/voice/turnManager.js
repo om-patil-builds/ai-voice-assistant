@@ -200,13 +200,7 @@ export class TurnManager {
         });
       }
 
-      // 8. Turn Completed
-      sendEvent({
-        type: 'turn_complete',
-        turnId,
-        language: detectedLang,
-      });
-
+      // 8. Persist completed turn BEFORE emitting turn_complete so immediate refresh/queries see it
       await SessionController.saveAssistantMessage(
         sessionId,
         turnId,
@@ -224,6 +218,12 @@ export class TurnManager {
         generationComplete: true,
         segments: turnState.segments,
         timestamp: Date.now(),
+      });
+
+      sendEvent({
+        type: 'turn_complete',
+        turnId,
+        language: detectedLang,
       });
 
       await SessionController.updateStatus(sessionId, 'LISTENING');
@@ -414,6 +414,10 @@ export class TurnManager {
         confirmedSpokenIndex
       );
 
+      await SessionController.updatePausedResponse(sessionId, null);
+      await SessionController.updateStatus(sessionId, 'LISTENING');
+      sendEvent({ type: 'status', state: 'LISTENING' });
+
       return;
     }
 
@@ -533,12 +537,6 @@ export class TurnManager {
         });
       }
 
-      sendEvent({
-        type: 'turn_complete',
-        turnId: continuationTurnId,
-        language: continuationLanguage,
-      });
-
       const fullCombinedText = paused.generatedText
         ? `${paused.generatedText} ${turnState.generatedText}`.trim()
         : turnState.generatedText;
@@ -563,6 +561,12 @@ export class TurnManager {
         generationComplete: true,
         segments: allSegments,
         timestamp: Date.now(),
+      });
+
+      sendEvent({
+        type: 'turn_complete',
+        turnId: continuationTurnId,
+        language: continuationLanguage,
       });
 
       await SessionController.updateStatus(sessionId, 'LISTENING');
@@ -597,6 +601,18 @@ export class TurnManager {
     this.abortActiveTurn(sessionId);
     await SessionController.updateStatus(sessionId, 'IDLE');
     sendEvent({ type: 'status', state: 'IDLE' });
+  }
+
+  /**
+   * Clear paused checkpoint once client confirms full playback completed
+   */
+  async handlePlaybackComplete({ sessionId, turnId }) {
+    if (!sessionId) return;
+    const sessionData = await SessionController.getSessionData(sessionId);
+    const paused = sessionData?.pausedResponse;
+    if (paused && paused.generationComplete && (!turnId || paused.sourceTurnId === turnId)) {
+      await SessionController.updatePausedResponse(sessionId, null);
+    }
   }
 
   /**

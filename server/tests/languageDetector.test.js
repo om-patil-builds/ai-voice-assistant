@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { detectLanguage, normalizeLanguageCode } from '../src/modules/voice/languageDetector.js';
+import { detectLanguage, normalizeLanguageCode, isLikelyMarathiSpeech } from '../src/modules/voice/languageDetector.js';
 
 test('LanguageDetector - normalizeLanguageCode handles valid and fallback codes', () => {
   assert.equal(normalizeLanguageCode('en'), 'en');
@@ -79,4 +79,19 @@ test('LanguageDetector - integrates STT hints and handles edge cases', () => {
   assert.equal(detectLanguage(undefined), 'en');
   assert.equal(detectLanguage('', 'hi'), 'hi');
   assert.equal(detectLanguage('', 'mr'), 'mr');
+});
+
+test('LanguageDetector - isLikelyMarathiSpeech detects Marathi & garbled Marathi without false-triggering Hindi or English', () => {
+  // Real & Whisper-garbled Marathi
+  assert.equal(isLikelyMarathiSpeech('तुला हरकत नसेल तर आपण मराठी बोलू शकतो का?', 'hi'), true);
+  assert.equal(isLikelyMarathiSpeech('जुला हरकत नसल दरापन महराथित बोली शक्तोगा.', 'hi'), true);
+  assert.equal(isLikelyMarathiSpeech('तुला महराटी समझते का', 'hi'), true);
+  assert.equal(isLikelyMarathiSpeech('Mala Maran stack, Baddal Marathit Mahiti Sangh.', 'hi'), true);
+  assert.equal(isLikelyMarathiSpeech('માલા સાંગ ભારતા ચપરંતપરદાન કોન હી?', 'gujarati'), true);
+  assert.equal(isLikelyMarathiSpeech('Re, Bharata, Prandtapradhahn, Kone, Ahi?', 'en'), true);
+
+  // Pure Hindi & English must NOT trigger Marathi refinement
+  assert.equal(isLikelyMarathiSpeech('अगर आपको कोई दिक्कत न हो तो क्या हम हिंदी में बात कर सकते हैं?', 'hi'), false);
+  assert.equal(isLikelyMarathiSpeech('क्या आपको हिंदी समझ आती है?', 'hi'), false);
+  assert.equal(isLikelyMarathiSpeech('What is the MERN stack?', 'en'), false);
 });

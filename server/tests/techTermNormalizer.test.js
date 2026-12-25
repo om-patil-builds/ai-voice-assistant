@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeTechTerms, isTechnicalTermQuery } from '../src/modules/voice/techTermNormalizer.js';
+import { normalizeTechTerms, isTechnicalTermQuery, normalizeMarathiTranscript } from '../src/modules/voice/techTermNormalizer.js';
 
 test('TechTermNormalizer - canonicalizes MERN Stack and its exact variations', () => {
   assert.equal(normalizeTechTerms('MERN Stack'), 'MERN Stack');
@@ -123,5 +123,11 @@ test('TechTermNormalizer - correctly identifies technical term queries', () => {
   assert.equal(isTechnicalTermQuery('नमस्ते, आप कैसे हैं?'), false);
   assert.equal(isTechnicalTermQuery(''), false);
   assert.equal(isTechnicalTermQuery(null), false);
+});
+
+test('TechTermNormalizer - normalizeMarathiTranscript cleans Marathi Whisper artifacts', () => {
+  assert.equal(normalizeMarathiTranscript('तुला महराटी समझते का'), 'तुला मराठी समजते का');
+  assert.equal(normalizeMarathiTranscript('मराठित महिती सांगा'), 'मराठीत माहिती सांगा');
+  assert.equal(normalizeMarathiTranscript('मला मर्न स्कार्ट बद्दल सांगा'), 'मला MERN Stack बद्दल सांगा');
 });
 

@@ -16,6 +16,7 @@ export function VoiceControls({
   ttsRate = 1.0,
   voices = [],
   selectedVoiceURI = '',
+  sttLanguage = 'auto',
   onToggleListening,
   onSendText,
   onToggleMute,
@@ -24,6 +25,7 @@ export function VoiceControls({
   onSetVolume,
   onSetRate,
   onSetVoice,
+  onSetSttLanguage,
   onQuickCommand,
   onTestAudio,
 }) {
@@ -193,6 +195,37 @@ export function VoiceControls({
               </span>
             </div>
           )}
+
+          {/* Speech Recognition Language */}
+          <div className="settings-row" style={{ marginTop: '0.65rem' }}>
+            <label htmlFor="stt-language-select" className="settings-label">
+              Speech Recognition Language:{' '}
+              <strong>
+                {sttLanguage === 'mr'
+                  ? 'मराठी (Marathi)'
+                  : sttLanguage === 'hi'
+                  ? 'हिंदी (Hindi)'
+                  : sttLanguage === 'en'
+                  ? 'English'
+                  : 'Auto (EN / MR / HI)'}
+              </strong>
+            </label>
+            <select
+              id="stt-language-select"
+              className="settings-select"
+              value={sttLanguage}
+              onChange={(e) => onSetSttLanguage && onSetSttLanguage(e.target.value)}
+              aria-label="Select Speech Recognition Language"
+            >
+              <option value="auto">Auto Detect (English / मराठी / हिंदी)</option>
+              <option value="mr">मराठी (Marathi - High Accuracy)</option>
+              <option value="hi">हिंदी (Hindi)</option>
+              <option value="en">English</option>
+            </select>
+            <span className="settings-hint">
+              Keep Auto for mixed languages, or choose मराठी for 100% Marathi speech recognition.
+            </span>
+          </div>
 
           {/* Test Audio Output */}
           {onTestAudio && (

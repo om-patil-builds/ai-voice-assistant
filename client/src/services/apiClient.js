@@ -46,6 +46,9 @@ export class ApiClient {
 
     const formData = new FormData();
     formData.append('audio', audioBlob, filename);
+    if (options.language && options.language !== 'auto') {
+      formData.append('language', options.language);
+    }
 
     try {
       const response = await fetch(`${this.baseUrl}/api/transcriptions`, {

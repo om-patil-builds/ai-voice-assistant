@@ -19,13 +19,13 @@ function getGroqClient() {
   return groqClient;
 }
 
-export const FALLBACK_MODELS = ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b'];
+export const FALLBACK_MODELS = ['openai/gpt-oss-120b', 'qwen/qwen3-32b'];
 export const PRIMARY_MODEL = config.groqModel || 'openai/gpt-oss-20b';
 
 export const DEFAULT_SYSTEM_PROMPT = `You are a real-time voice assistant inspired by ChatGPT Voice Mode. Responses are spoken aloud via TTS. Keep answers conversational, concise, natural, and in bite-sized spoken sentences.
 
 LANGUAGES:
-- Fluently support English, Marathi (मराठी), and Hindi (हिंदी). Always respond in the EXACT SAME language the user uses:
+- Fluently support ONLY English, Marathi (मराठी), and Hindi (हिंदी). NEVER respond in Gujarati or other unsupported languages. Always respond in the EXACT SAME language the user uses:
   * Marathi: Respond in fluent Marathi (मराठी) using Devanagari script.
   * Hindi: Respond in fluent Hindi (हिंदी) using Devanagari script.
   * English: Respond in fluent English.
@@ -41,13 +41,32 @@ SPOKEN STYLE:
 - NEVER use markdown (bullet points, asterisks, hashtags, code blocks). Speak in natural flowing sentences.`;
 
 /**
+ * Create a streaming chat completion request for a given Groq model
+ */
+function createChatStream(client, { model, messages, maxTokens, temperature, signal }) {
+  const payload = {
+    model,
+    messages,
+    stream: true,
+    max_tokens: maxTokens,
+    temperature,
+  };
+  // Reasoning models like openai/gpt-oss-* can consume all max_tokens on internal reasoning
+  // unless reasoning_effort is kept low for real-time voice responses.
+  if (model.includes('gpt-oss')) {
+    payload.reasoning_effort = 'low';
+  }
+  return client.chat.completions.create(payload, { signal });
+}
+
+/**
  * Stream conversational completion from Groq LLM
  *
  * @param {Object} params
  * @param {Array<{ role: string, content: string }>} params.messages
  * @param {string} [params.systemPrompt]
  * @param {AbortSignal} [params.signal]
- * @param {number} [params.maxTokens=256]
+ * @param {number} [params.maxTokens=1024]
  * @param {number} [params.temperature=0.7]
  * @returns {AsyncGenerator<string, void, unknown>}
  */
@@ -55,7 +74,7 @@ export async function* streamChatCompletion({
   messages,
   systemPrompt = DEFAULT_SYSTEM_PROMPT,
   signal,
-  maxTokens = 256,
+  maxTokens = 1024,
   temperature = 0.7,
 }) {
   if (signal?.aborted) {
@@ -72,16 +91,13 @@ export async function* streamChatCompletion({
 
   let stream;
   try {
-    stream = await client.chat.completions.create(
-      {
-        model: config.groqModel,
-        messages: formattedMessages,
-        stream: true,
-        max_tokens: maxTokens,
-        temperature,
-      },
-      { signal }
-    );
+    stream = await createChatStream(client, {
+      model: config.groqModel,
+      messages: formattedMessages,
+      maxTokens,
+      temperature,
+      signal,
+    });
   } catch (err) {
     if (signal?.aborted || err.name === 'AbortError' || err.code === 'ERR_ABORTED') {
       logger.debug('Groq LLM stream aborted before start');
@@ -91,21 +107,18 @@ export async function* streamChatCompletion({
       logger.warn('Groq LLM rate limit exceeded (429) on primary model', { model: config.groqModel });
 
       // Fallback model support: try available alternative models if primary model is rate-limited
-      const fallbackModels = ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b'].filter((m) => m !== config.groqModel);
+      const fallbackModels = FALLBACK_MODELS.filter((m) => m !== config.groqModel);
       for (const fallbackModel of fallbackModels) {
         if (signal?.aborted) return;
         try {
           logger.info(`Attempting fallback LLM model: ${fallbackModel}`);
-          stream = await client.chat.completions.create(
-            {
-              model: fallbackModel,
-              messages: formattedMessages,
-              stream: true,
-              max_tokens: maxTokens,
-              temperature,
-            },
-            { signal }
-          );
+          stream = await createChatStream(client, {
+            model: fallbackModel,
+            messages: formattedMessages,
+            maxTokens,
+            temperature,
+            signal,
+          });
           if (stream) break;
         } catch (fallbackErr) {
           logger.warn(`Fallback model ${fallbackModel} also failed: ${fallbackErr.message}`);

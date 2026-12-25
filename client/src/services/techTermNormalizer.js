@@ -172,11 +172,11 @@ export const TECH_TERM_PATTERNS = [
     replacement: 'Express.js',
   },
   {
-    pattern: /(?:रि[एअॅ]क्ट\s+नेटिव)/gi,
+    pattern: /(?:रि(?:ए|अॅ|ॲ)क्ट\s+नेटिव)/gi,
     replacement: 'React Native',
   },
   {
-    pattern: /(?:रि[एअॅ]क्ट\s*(?:डॉट\s*)?जे[\s.]*एस)/gi,
+    pattern: /(?:रि(?:ए|अॅ|ॲ)क्ट\s*(?:डॉट\s*)?जे[\s.]*एस)/gi,
     replacement: 'React.js',
   },
   {

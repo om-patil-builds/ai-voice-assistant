@@ -18,6 +18,7 @@ export function App() {
     ttsRate,
     voices,
     selectedVoiceURI,
+    sttLanguage,
     audioLevel,
     isListening,
     isRecording,
@@ -35,6 +36,7 @@ export function App() {
     setVolume,
     setRate,
     setVoice,
+    setSttLanguage,
     dismissError,
   } = useVoiceSession();
 
@@ -117,6 +119,7 @@ export function App() {
           ttsRate={ttsRate}
           voices={voices}
           selectedVoiceURI={selectedVoiceURI}
+          sttLanguage={sttLanguage}
           onToggleListening={toggleListening}
           onSendText={(text) => startTurnWithText(text, 'text')}
           onToggleMute={toggleMute}
@@ -125,6 +128,7 @@ export function App() {
           onSetVolume={setVolume}
           onSetRate={setRate}
           onSetVoice={setVoice}
+          onSetSttLanguage={setSttLanguage}
           onQuickCommand={handleQuickCommand}
           onTestAudio={testAudioOutput}
         />

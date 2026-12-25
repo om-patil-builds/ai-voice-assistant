@@ -58,6 +58,12 @@ export function useVoiceSession() {
   const [ttsRate, setTtsRate] = useState(1.0);
   const [voices, setVoices] = useState([]);
   const [selectedVoiceURI, setSelectedVoiceURI] = useState('');
+  const [sttLanguage, setSttLanguageState] = useState(() => {
+    if (typeof window !== 'undefined') {
+      return localStorage.getItem('ai_voice_assistant_stt_lang') || 'auto';
+    }
+    return 'auto';
+  });
   const [telemetry, setTelemetry] = useState({
     sttLatencyMs: null,
     firstTokenLatencyMs: null,
@@ -72,6 +78,17 @@ export function useVoiceSession() {
   const turnStartTimeRef = useRef(0);
   const sttStartTimeRef = useRef(0);
   const lastSubmittedTurnRef = useRef({ text: '', timestamp: 0 });
+  const isListeningRef = useRef(false);
+  const messagesRef = useRef([]);
+  const sttLanguageRef = useRef(sttLanguage);
+
+  useEffect(() => {
+    sttLanguageRef.current = sttLanguage;
+  }, [sttLanguage]);
+
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
 
   const ttsPlayerRef = useRef(null);
   if (ttsPlayerRef.current == null) {
@@ -106,12 +123,26 @@ export function useVoiceSession() {
       .getSession(sid)
       .then((sessionData) => {
         if (sessionData) {
-          if (Array.isArray(sessionData.messages)) {
-            setMessages(sessionData.messages);
+          const restoredMsgs = Array.isArray(sessionData.messages) ? sessionData.messages : [];
+          if (restoredMsgs.length > 0) {
+            setMessages(restoredMsgs);
           }
           if (sessionData.pausedResponse) {
-            playbackCursorRef.current.restoreState(sessionData);
-            setPausedResponse(playbackCursorRef.current.getPausedResponse());
+            const pr = sessionData.pausedResponse;
+            const matchingMsg = restoredMsgs.find(
+              (m) => m.sender === 'assistant' && m.turnId === pr.sourceTurnId
+            );
+            const hasUnspoken =
+              Array.isArray(pr.segments) &&
+              pr.segments.some((s) => s.index > (pr.lastSpokenSegmentIndex ?? -1));
+            const wasInterrupted =
+              !pr.generationComplete ||
+              matchingMsg?.status === 'interrupted' ||
+              (pr.lastSpokenSegmentIndex >= 0 && hasUnspoken);
+            if (wasInterrupted) {
+              playbackCursorRef.current.restoreState(sessionData);
+              setPausedResponse(playbackCursorRef.current.getPausedResponse());
+            }
           }
         }
       })
@@ -216,7 +247,16 @@ export function useVoiceSession() {
     player.onQueueEmpty = ({ turnId }) => {
       if (turnId === activeTurnIdRef.current || turnId === 'repeat') {
         if (playbackCursorRef.current.generationComplete || turnId === 'repeat') {
-          setStatus((prev) => (prev === SESSION_STATES.SPEAKING ? SESSION_STATES.LISTENING : prev));
+          if (turnId !== 'repeat') {
+            playbackCursorRef.current.clearPausedState();
+            setPausedResponse(null);
+            socketClient.playbackComplete(turnId);
+          }
+          setStatus((prev) =>
+            prev === SESSION_STATES.SPEAKING
+              ? (isListeningRef.current ? SESSION_STATES.LISTENING : SESSION_STATES.IDLE)
+              : prev
+          );
         }
       }
     };
@@ -229,7 +269,7 @@ export function useVoiceSession() {
   /**
    * Stop current voice/audio session and generation
    */
-  const stopSession = () => {
+  const stopSession = useCallback(() => {
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
       abortControllerRef.current = null;
@@ -237,14 +277,14 @@ export function useVoiceSession() {
     ttsPlayerRef.current.cancel();
     socketClient.stop(activeTurnIdRef.current || 'generic_stop');
     activeTurnIdRef.current = null;
-    setStatus(SESSION_STATES.IDLE);
-  };
+    setStatus(isListeningRef.current ? SESSION_STATES.LISTENING : SESSION_STATES.IDLE);
+  }, []);
 
   /**
    * Clear Chat — clears UI state AND notifies backend to clear session history.
    * Without the backend call, messages would reappear on next page refresh.
    */
-  const clearChat = () => {
+  const clearChat = useCallback(() => {
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
       abortControllerRef.current = null;
@@ -255,7 +295,7 @@ export function useVoiceSession() {
     setMessages([]);
     activeTurnIdRef.current = null;
     currentStreamingTextRef.current = '';
-    setStatus(SESSION_STATES.IDLE);
+    setStatus(isListeningRef.current ? SESSION_STATES.LISTENING : SESSION_STATES.IDLE);
     setErrorMessage(null);
 
     // Clear server-side session so refresh doesn't restore old messages
@@ -265,33 +305,29 @@ export function useVoiceSession() {
         console.warn('Failed to clear server session:', err.message)
       );
     }
-  };
+  }, []);
 
   /**
    * Repeat last assistant response or replay a specific message text
    * @param {string} [text] - Optional specific text to replay
    */
-  const handleRepeatLastResponse = (text) => {
-    if (text) {
-      ttsPlayerRef.current.resetForTurn('repeat');
-      setStatus(SESSION_STATES.SPEAKING);
-      ttsPlayerRef.current.enqueueSegment(text, 0, 'repeat');
-      return;
+  const handleRepeatLastResponse = useCallback((text) => {
+    let targetText = typeof text === 'string' ? text : '';
+    if (!targetText) {
+      const assistantMessages = messagesRef.current.filter((m) => m.sender === 'assistant' && m.text);
+      if (assistantMessages.length === 0) return;
+      targetText = assistantMessages[assistantMessages.length - 1].text;
     }
 
-    const assistantMessages = messages.filter((m) => m.sender === 'assistant' && m.text);
-    if (assistantMessages.length === 0) return;
-
-    const last = assistantMessages[assistantMessages.length - 1];
     ttsPlayerRef.current.resetForTurn('repeat');
     setStatus(SESSION_STATES.SPEAKING);
-    ttsPlayerRef.current.enqueueSegment(last.text, 0, 'repeat');
-  };
+    ttsPlayerRef.current.feedDelta(targetText, 'repeat', true);
+  }, []);
 
   /**
    * Continue / Resume Interrupted Response
    */
-  const handleContinueResponse = () => {
+  const handleContinueResponse = useCallback(() => {
     const paused = playbackCursorRef.current.getPausedResponse();
     if (!paused) {
       setErrorMessage('No interrupted response to continue.');
@@ -306,7 +342,7 @@ export function useVoiceSession() {
     if (generationComplete && remainingSegments.length > 0) {
       // Full LLM response was already received! Play unspoken segments immediately.
       setStatus(SESSION_STATES.SPEAKING);
-      
+
       activeTurnIdRef.current = sourceTurnId;
       ttsPlayerRef.current.resetForTurn(sourceTurnId);
 
@@ -358,21 +394,63 @@ export function useVoiceSession() {
 
       const nextIndex = Math.max(0, lastSpokenSegmentIndex + 1);
       ttsPlayerRef.current.resetForTurn(newTurnId, nextIndex);
-      setStatus(SESSION_STATES.SPEAKING);
 
       if (remainingSegments.length > 0) {
+        setStatus(SESSION_STATES.SPEAKING);
         remainingSegments.forEach((seg) => {
           ttsPlayerRef.current.enqueueSegment(seg.text, seg.index, newTurnId);
         });
         ttsPlayerRef.current.nextSegmentIndex = Math.max(...remainingSegments.map(s => s.index)) + 1;
       }
     }
-  };
+  }, []);
+
+  /**
+   * Execute parsed voice commands
+   */
+  const handleVoiceCommand = useCallback((command) => {
+    switch (command) {
+      case 'STOP': {
+        stopSession();
+        break;
+      }
+
+      case 'CONTINUE': {
+        handleContinueResponse();
+        break;
+      }
+
+      case 'REPEAT': {
+        handleRepeatLastResponse();
+        break;
+      }
+
+      case 'MUTE': {
+        setIsMuted(true);
+        ttsPlayerRef.current.setMute(true);
+        break;
+      }
+
+      case 'UNMUTE': {
+        setIsMuted(false);
+        ttsPlayerRef.current.setMute(false);
+        break;
+      }
+
+      case 'CLEAR_CHAT': {
+        clearChat();
+        break;
+      }
+
+      default:
+        break;
+    }
+  }, [stopSession, handleContinueResponse, handleRepeatLastResponse, clearChat]);
 
   /**
    * Start a new turn (from transcribed voice or typed text fallback)
    */
-  const startTurnWithText = (text, inputType = 'text', language = null) => {
+  const startTurnWithText = useCallback((text, inputType = 'text', language = null) => {
     if (!text || !text.trim()) return;
 
     if (abortControllerRef.current) {
@@ -408,6 +486,8 @@ export function useVoiceSession() {
     turnStartTimeRef.current = performance.now();
 
     // Reset cursor and TTS for this turn
+    playbackCursorRef.current.clearPausedState();
+    setPausedResponse(null);
     playbackCursorRef.current.initTurn(newTurnId);
     ttsPlayerRef.current.resetForTurn(newTurnId);
 
@@ -451,49 +531,7 @@ export function useVoiceSession() {
       text: trimmedText,
       language,
     });
-  };
-
-  /**
-   * Execute parsed voice commands
-   */
-  const handleVoiceCommand = (command) => {
-    switch (command) {
-      case 'STOP': {
-        stopSession();
-        break;
-      }
-
-      case 'CONTINUE': {
-        handleContinueResponse();
-        break;
-      }
-
-      case 'REPEAT': {
-        handleRepeatLastResponse();
-        break;
-      }
-
-      case 'MUTE': {
-        setIsMuted(true);
-        ttsPlayerRef.current.setMute(true);
-        break;
-      }
-
-      case 'UNMUTE': {
-        setIsMuted(false);
-        ttsPlayerRef.current.setMute(false);
-        break;
-      }
-
-      case 'CLEAR_CHAT': {
-        clearChat();
-        break;
-      }
-
-      default:
-        break;
-    }
-  };
+  }, [handleVoiceCommand]);
 
   /**
    * Handle recorded audio utterance from useMicrophone
@@ -516,6 +554,7 @@ export function useVoiceSession() {
 
         const result = await apiClient.uploadAudio(blob, 'speech.wav', {
           signal: controller.signal,
+          language: sttLanguageRef.current,
         });
         const transcript = result?.transcript?.trim();
 
@@ -538,11 +577,22 @@ export function useVoiceSession() {
 
         // Filter out Whisper hallucination artifacts from background noise or silence
         const isHallucination =
-          ['thanks for watching', 'thank you for watching', 'subtitles by', 'viewers like you', 'subscribe to my channel', 'amara.org'].some((h) => clean.includes(h));
+          [
+            'thanks for watching',
+            'thank you for watching',
+            'subtitles by',
+            'viewers like you',
+            'subscribe to my channel',
+            'amara.org',
+            'субтитры',
+            'dimatorzok',
+            'продолжение следует',
+            'подписывайтесь',
+          ].some((h) => clean.includes(h));
 
         if (!clean || isHallucination) {
           console.log(`[STT Client] Filtered hallucination: "${normalizedTranscript}"`);
-          setStatus(SESSION_STATES.LISTENING);
+          setStatus(isListeningRef.current ? SESSION_STATES.LISTENING : SESSION_STATES.IDLE);
           return;
         }
 
@@ -566,8 +616,7 @@ export function useVoiceSession() {
         }
       }
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [messages]
+    [startTurnWithText]
   );
 
   /**
@@ -586,8 +635,12 @@ export function useVoiceSession() {
     },
   });
 
-  // Keep VAD updated when assistant is actively speaking through speakers
+  // Keep VAD and listening ref updated
   const { setPlaybackActive } = microphone;
+  useEffect(() => {
+    isListeningRef.current = microphone.isListening;
+  }, [microphone.isListening]);
+
   useEffect(() => {
     const isSpeaking =
       status === SESSION_STATES.SPEAKING ||
@@ -635,7 +688,7 @@ export function useVoiceSession() {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
 
     const syncVoices = () => {
-      const available = window.speechSynthesis.getVoices() || [];
+      const available = ttsPlayerRef.current?.getVoices() || window.speechSynthesis.getVoices() || [];
       if (available.length > 0) {
         const voiceList = available.map((v) => ({
           name: v.name,
@@ -674,6 +727,16 @@ export function useVoiceSession() {
     setSelectedVoiceURI(voiceURI);
     localStorage.setItem('ai_voice_assistant_voice_uri', voiceURI);
     ttsPlayerRef.current?.setVoice(voiceURI);
+  };
+
+  /**
+   * Set speech recognition language ('auto' | 'en' | 'mr' | 'hi')
+   */
+  const handleSetSttLanguage = (lang) => {
+    const next = lang || 'auto';
+    setSttLanguageState(next);
+    sttLanguageRef.current = next;
+    localStorage.setItem('ai_voice_assistant_stt_lang', next);
   };
 
   /**
@@ -787,8 +850,12 @@ export function useVoiceSession() {
           );
           return;
         }
-        console.log(`[useVoiceSession Trace] Received server status update: ${data.state}`);
-        setStatus(data.state);
+        const nextState =
+          data.state === SESSION_STATES.LISTENING && !isListeningRef.current
+            ? SESSION_STATES.IDLE
+            : data.state;
+        console.log(`[useVoiceSession Trace] Received server status update: ${nextState}`);
+        setStatus(nextState);
       }
     });
 
@@ -825,11 +892,13 @@ export function useVoiceSession() {
    */
   const handleToggleListening = async () => {
     if (microphone.isListening) {
+      isListeningRef.current = false;
       microphone.stopListening();
       setStatus(SESSION_STATES.IDLE);
     } else {
       const ok = await microphone.startListening();
       if (ok) {
+        isListeningRef.current = true;
         setStatus(SESSION_STATES.LISTENING);
         setErrorMessage(null);
       }
@@ -841,7 +910,7 @@ export function useVoiceSession() {
    */
   const handleSetSilenceTimeout = (ms) => {
     setSilenceTimeoutMs(ms);
-    microphone.setSilenceTimeout(ms);
+    microphone.updateSilenceTimeout?.(ms);
   };
 
   /**
@@ -864,6 +933,7 @@ export function useVoiceSession() {
     ttsRate,
     voices,
     selectedVoiceURI,
+    sttLanguage,
     audioLevel: microphone.audioLevel,
     isListening: microphone.isListening,
     isRecording: microphone.isRecording,
@@ -882,6 +952,7 @@ export function useVoiceSession() {
     setVolume: handleSetVolume,
     setRate: handleSetRate,
     setVoice: handleSetVoice,
+    setSttLanguage: handleSetSttLanguage,
     dismissError: () => setErrorMessage(null),
   };
 }

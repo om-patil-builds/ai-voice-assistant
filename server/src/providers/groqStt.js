@@ -2,9 +2,9 @@ import { Groq, toFile } from 'groq-sdk';
 import { config } from '../lib/config.js';
 import { logger } from '../lib/logger.js';
 import { ValidationError, RateLimitError, STTError, AppError } from '../lib/errors.js';
-import { normalizeTechTerms } from '../modules/voice/techTermNormalizer.js';
+import { normalizeTechTerms, normalizeMarathiTranscript } from '../modules/voice/techTermNormalizer.js';
 
-import { normalizeLanguageCode } from '../modules/voice/languageDetector.js';
+import { normalizeLanguageCode, isLikelyMarathiSpeech } from '../modules/voice/languageDetector.js';
 
 let groqClient = null;
 
@@ -51,6 +51,86 @@ export function sanitizeSttPrompt(prompt, maxBytes = 800) {
 export const STT_VOCABULARY_PROMPT = sanitizeSttPrompt(
   'MERN stack, MongoDB, Express.js, React.js, Node.js, JavaScript, TypeScript, REST API, GraphQL, full-stack web development.'
 );
+
+/**
+ * Marathi-only decoder prompt used exclusively when Marathi speech is detected
+ * (keeps English and Hindi STT completely unaffected). Strictly < 800 UTF-8 bytes.
+ */
+export const MARATHI_STT_PROMPT = sanitizeSttPrompt(
+  'मराठी संभाषण: मला सांग, भारताचा पंतप्रधान कोण आहे? तुला हरकत नसेल तर आपण मराठी बोलू शकतो का? तुला मराठी समजते का? हो, मला मराठी समजते. मर्न स्टॅक, मोंगोडीबी, एक्सप्रेस, रिॲक्ट, नोड जेएस.'
+);
+
+const HALLUCINATION_PHRASES = [
+  'thanks for watching',
+  'thank you for watching',
+  'subtitles by',
+  'viewers like you',
+  'subscribe to my channel',
+  'amara.org',
+  'субтитры',
+  'dimatorzok',
+  'продолжение следует',
+  'подписывайтесь',
+];
+
+function cleanWhisperTranscript(response, peak) {
+  let rawText = (response?.text || '').trim();
+  const cleanLower = rawText.replace(/[.,!?;:]+/g, '').trim().toLowerCase();
+  const segments = Array.isArray(response?.segments) ? response.segments : [];
+  const allHighNoSpeech =
+    segments.length > 0 && segments.every((s) => typeof s.no_speech_prob === 'number' && s.no_speech_prob >= 0.9);
+  const isHallucination =
+    HALLUCINATION_PHRASES.some((h) => cleanLower.includes(h)) ||
+    (cleanLower === 'thank you' && peak < 0.045) ||
+    (allHighNoSpeech && peak < 0.06);
+
+  if (isHallucination) {
+    logger.debug('Filtered Whisper silence hallucination:', rawText);
+    return '';
+  }
+  if (cleanLower === 'y') {
+    return 'Hey';
+  }
+  return rawText;
+}
+
+async function runGroqTranscription(client, audioBuffer, filename, mimetype, params, signal) {
+  try {
+    const file = await toFile(audioBuffer, filename, { type: mimetype });
+    return await client.audio.transcriptions.create(
+      {
+        file,
+        response_format: 'verbose_json',
+        temperature: 0.0,
+        ...params,
+      },
+      { signal }
+    );
+  } catch (err) {
+    const isRateLimit = err.status === 429 || err?.error?.code === 'rate_limit_exceeded';
+    const fallbackModel = params.model === 'whisper-large-v3-turbo'
+      ? 'whisper-large-v3'
+      : params.model === 'whisper-large-v3'
+      ? 'whisper-large-v3-turbo'
+      : null;
+
+    if (isRateLimit && fallbackModel && !signal?.aborted) {
+      logger.warn(`Groq STT rate limit (429) on ${params.model}; falling back to ${fallbackModel}`);
+      const retryFile = await toFile(audioBuffer, filename, { type: mimetype });
+      return client.audio.transcriptions.create(
+        {
+          file: retryFile,
+          response_format: 'verbose_json',
+          temperature: 0.0,
+          ...params,
+          model: fallbackModel,
+        },
+        { signal }
+      );
+    }
+    throw err;
+  }
+}
 
 
 /**
@@ -127,51 +207,87 @@ export async function transcribeAudio(audioBuffer, options = {}) {
   const client = getGroqClient();
 
   try {
-    const file = await toFile(audioBuffer, filename, { type: mimetype });
-
     const startTime = Date.now();
-    const transcriptionParams = {
-      file,
-      model: config.groqSttModel,
-      prompt: sanitizeSttPrompt(options.prompt || STT_VOCABULARY_PROMPT),
-      response_format: 'verbose_json',
-      temperature: 0.0,
-    };
+    const explicitLang = options.language && options.language !== 'auto'
+      ? normalizeLanguageCode(options.language)
+      : null;
+    const forcedLang = explicitLang || (config.groqSttLanguage && config.groqSttLanguage !== 'auto'
+      ? config.groqSttLanguage
+      : null);
 
-    // If language is explicitly forced via config, use it; otherwise allow automatic language detection
-    if (config.groqSttLanguage && config.groqSttLanguage !== 'auto') {
-      transcriptionParams.language = config.groqSttLanguage;
+    const marathiModel = config.groqSttModel.includes('whisper-large-v3')
+      ? 'whisper-large-v3'
+      : config.groqSttModel;
+
+    const baseParams = forcedLang === 'mr'
+      ? {
+          model: marathiModel,
+          language: 'mr',
+          prompt: sanitizeSttPrompt(options.prompt || MARATHI_STT_PROMPT),
+        }
+      : {
+          model: config.groqSttModel,
+          prompt: sanitizeSttPrompt(options.prompt || STT_VOCABULARY_PROMPT),
+          ...(forcedLang ? { language: forcedLang } : {}),
+        };
+
+    let response = await runGroqTranscription(
+      client,
+      audioBuffer,
+      filename,
+      mimetype,
+      baseParams,
+      options.signal
+    );
+
+    let rawText = cleanWhisperTranscript(response, peak);
+    let detectedLang = forcedLang
+      ? normalizeLanguageCode(forcedLang)
+      : normalizeLanguageCode(response.language || 'en');
+
+    // Conditional Marathi refinement pass: Whisper auto-detect frequently labels Marathi as Hindi/Gujarati
+    // or transliterates it; re-transcribing with language='mr' + Marathi prompt fixes it
+    // without touching English or Hindi utterances.
+    if (!forcedLang && rawText && isLikelyMarathiSpeech(rawText, response.language)) {
+      try {
+        const mrResponse = await runGroqTranscription(
+          client,
+          audioBuffer,
+          filename,
+          mimetype,
+          {
+            model: marathiModel,
+            language: 'mr',
+            prompt: MARATHI_STT_PROMPT,
+          },
+          options.signal
+        );
+        const refinedText = cleanWhisperTranscript(mrResponse, peak);
+        if (refinedText) {
+          logger.info(
+            `[STT Marathi Refinement] "${rawText}" -> "${refinedText}" (model=${marathiModel})`
+          );
+          rawText = refinedText;
+          response = mrResponse;
+          detectedLang = 'mr';
+        }
+      } catch (mrErr) {
+        if (mrErr.name === 'AbortError' || mrErr.name === 'APIUserAbortError' || options.signal?.aborted) {
+          throw mrErr;
+        }
+        logger.warn('Marathi STT refinement pass failed, keeping initial transcript:', mrErr.message);
+      }
     }
-
-    const response = await client.audio.transcriptions.create(transcriptionParams, {
-      signal: options.signal,
-    });
 
     const elapsedMs = Date.now() - startTime;
-    let rawText = (response.text || '').trim();
 
-    // Filter known Whisper silence / YouTube outro artifacts
-    const cleanLower = rawText.replace(/[.,!?;:]+/g, '').trim().toLowerCase();
-    const isHallucination =
-      ['thanks for watching', 'thank you for watching', 'subtitles by', 'viewers like you', 'subscribe to my channel', 'amara.org'].some((h) => cleanLower.includes(h)) ||
-      (cleanLower === 'thank you' && peak < 0.045); // Whisper hallucinating "Thank you" on low-energy noise
-
-    if (isHallucination) {
-      logger.debug('Filtered Whisper silence hallucination:', rawText);
-      rawText = '';
-    }
-
-    // Fix acoustic single-letter misclassification (e.g., "Y" -> "Hey")
-    if (cleanLower === 'y') {
-      rawText = 'Hey';
-    }
-
-    // Normalize technical terms, frameworks, and accent misrecognitions
+    // Normalize technical terms, frameworks, and (for Marathi) Marathi-specific spellings
     if (rawText) {
       rawText = normalizeTechTerms(rawText);
+      if (detectedLang === 'mr') {
+        rawText = normalizeMarathiTranscript(rawText);
+      }
     }
-
-    const detectedLang = normalizeLanguageCode(response.language || config.groqSttLanguage || 'en');
 
     logger.info(
       `[STT Groq Whisper] Completed in ${elapsedMs}ms | Audio Size: ${audioBuffer.length} bytes | Recording Duration: ${response.duration || 0}s | Transcript: "${rawText}" | Language: ${detectedLang}`

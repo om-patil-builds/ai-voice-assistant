@@ -200,7 +200,6 @@ export class SessionController {
             $setOnInsert: {
               sessionId,
               messageId: 'msg_' + Math.random().toString(36).substring(2, 9),
-              turnId,
               sender: 'assistant',
             },
           },

@@ -57,7 +57,29 @@ function rateLimitMiddleware(req, res, next) {
  * POST /api/transcriptions
  * Upload audio file for Groq Whisper transcription
  */
-router.post('/', rateLimitMiddleware, upload.single('audio'), async (req, res, next) => {
+function handleAudioUpload(req, res, next) {
+  upload.single('audio')(req, res, (err) => {
+    if (!err) return next();
+    if (err instanceof multer.MulterError) {
+      const status = err.code === 'LIMIT_FILE_SIZE' ? 413 : 400;
+      return res.status(status).json({
+        error: 'UploadError',
+        message: err.code === 'LIMIT_FILE_SIZE'
+          ? `Audio file exceeds maximum size limit of ${config.maxAudioSizeMb} MB.`
+          : err.message,
+      });
+    }
+    if (err instanceof ValidationError) {
+      return res.status(400).json({
+        error: 'Bad Request',
+        message: err.message,
+      });
+    }
+    return next(err);
+  });
+}
+
+router.post('/', rateLimitMiddleware, handleAudioUpload, async (req, res, next) => {
   try {
     if (!req.file || !req.file.buffer || req.file.buffer.length === 0) {
       return res.status(400).json({
@@ -81,9 +103,11 @@ router.post('/', rateLimitMiddleware, upload.single('audio'), async (req, res, n
     );
 
     const routeStart = Date.now();
+    const requestedLang = typeof req.body?.language === 'string' ? req.body.language.trim() : null;
     const result = await transcribeAudio(req.file.buffer, {
       filename: req.file.originalname || 'speech.webm',
       mimetype: req.file.mimetype || 'audio/webm',
+      language: requestedLang || undefined,
       signal: abortController.signal,
     });
 

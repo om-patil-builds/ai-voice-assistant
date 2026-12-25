@@ -4,7 +4,7 @@ import { latestActiveSessionId } from '../routes/sessions.js';
 import { logger } from '../lib/logger.js';
 
 export function initVoiceGateway(httpServer) {
-  const wss = new WebSocketServer({ server: httpServer });
+  const wss = new WebSocketServer({ server: httpServer, maxPayload: 64 * 1024 });
   const turnManager = new TurnManager();
 
   wss.on('error', (err) => {
@@ -122,6 +122,15 @@ export function initVoiceGateway(httpServer) {
               sessionId,
               turnId,
               sendEvent,
+            });
+            break;
+          }
+
+          case 'playback_complete': {
+            const { turnId } = data;
+            await turnManager.handlePlaybackComplete({
+              sessionId,
+              turnId,
             });
             break;
           }
