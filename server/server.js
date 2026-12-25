@@ -13,15 +13,27 @@ const app = express();
 const server = http.createServer(app);
 
 // Cross-Origin Resource Sharing
+const allowedOrigins = (config.clientOrigin || 'http://localhost:5173')
+  .split(',')
+  .map((o) => o.trim())
+  .filter(Boolean);
+
 app.use(
   cors({
     origin: (origin, callback) => {
-      // Allow browser client and tools without origin (like curl/mobile)
-      if (!origin || origin === config.clientOrigin || origin.startsWith('http://localhost:')) {
-        callback(null, true);
-      } else {
-        callback(null, true); // Permissive in dev, can restrict in production
+      if (!origin) {
+        return callback(null, true);
       }
+      if (allowedOrigins.includes(origin)) {
+        return callback(null, true);
+      }
+      if (
+        process.env.NODE_ENV !== 'production' &&
+        (origin.startsWith('http://localhost:') || origin.startsWith('http://127.0.0.1:'))
+      ) {
+        return callback(null, true);
+      }
+      return callback(new Error(`Origin ${origin} not allowed by CORS`), false);
     },
     credentials: true,
   })
@@ -111,6 +123,38 @@ if (isMain) {
     logger.info(`Server running at http://localhost:${config.port}`);
     logger.info(`WebSocket Gateway listening on ws://localhost:${config.port}`);
   });
+
+  const gracefulShutdown = async (signal) => {
+    logger.info(`Received ${signal}, shutting down gracefully...`);
+    for (const client of wss.clients) {
+      try {
+        client.terminate();
+      } catch {
+        // ignore
+      }
+    }
+    wss.close();
+    const finishExit = async () => {
+      if (mongoose.connection.readyState !== 0) {
+        await mongoose.disconnect().catch(() => {});
+      }
+      if (signal === 'SIGUSR2') {
+        process.kill(process.pid, 'SIGUSR2');
+      } else {
+        process.exit(0);
+      }
+    };
+    if (server.listening) {
+      server.close(finishExit);
+      server.closeAllConnections?.();
+    } else {
+      await finishExit();
+    }
+  };
+
+  process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+  process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+  process.once('SIGUSR2', () => gracefulShutdown('SIGUSR2'));
 }
 
 export { app, server, wss, turnManager, connectDatabase };

@@ -13,9 +13,22 @@ async function synthesizeText(text, voice = 'en-US-JennyNeural') {
   const { audioStream } = await tts.toStream(text);
   const chunks = [];
   return new Promise((resolve, reject) => {
+    const cleanup = () => {
+      try {
+        tts.close();
+      } catch {
+        // ignore
+      }
+    };
     audioStream.on('data', (c) => chunks.push(c));
-    audioStream.on('end', () => resolve(Buffer.concat(chunks)));
-    audioStream.on('error', reject);
+    audioStream.on('end', () => {
+      cleanup();
+      resolve(Buffer.concat(chunks));
+    });
+    audioStream.on('error', (err) => {
+      cleanup();
+      reject(err);
+    });
   });
 }
 
@@ -202,4 +215,24 @@ test('STT Pipeline - encodeWav creates compliant 16-bit mono PCM WAV format', ()
   const wavBlob = encodeWav(samples, sampleRate);
   assert.equal(wavBlob.type, 'audio/wav', 'WAV Blob MIME type must be audio/wav');
   assert.equal(wavBlob.size, 44 + samples.length * 2, 'WAV Blob size must equal header (44) + 16-bit samples');
+});
+
+test('STT Accuracy - Marathi spoken sentences are accurately transcribed as Marathi without impacting Hindi', async () => {
+  const mr1 = await synthesizeText('तुला हरकत नसेल तर आपण मराठी बोलू शकतो का?', 'mr-IN-AarohiNeural');
+  const res1 = await transcribeAudio(mr1, { filename: 'mr1.mp3', mimetype: 'audio/mpeg' });
+  assert.equal(res1.language, 'mr');
+  assert.ok(res1.transcript.includes('मराठी'), `Expected मराठी in "${res1.transcript}"`);
+  assert.ok(res1.transcript.includes('तुला'), `Expected तुला in "${res1.transcript}"`);
+
+  const mr2 = await synthesizeText('तुला मराठी समजते का?', 'mr-IN-ManoharNeural');
+  const res2 = await transcribeAudio(mr2, { filename: 'mr2.mp3', mimetype: 'audio/mpeg' });
+  assert.equal(res2.language, 'mr');
+  assert.ok(res2.transcript.includes('मराठी'), `Expected मराठी in "${res2.transcript}"`);
+  assert.ok(res2.transcript.includes('समजते'), `Expected समजते in "${res2.transcript}"`);
+
+  // Ensure pure Hindi remains untouched as 'hi'
+  const hi = await synthesizeText('क्या आपको हिंदी समझ आती है?', 'hi-IN-SwaraNeural');
+  const resHi = await transcribeAudio(hi, { filename: 'hi.mp3', mimetype: 'audio/mpeg' });
+  assert.equal(resHi.language, 'hi');
+  assert.ok(resHi.transcript.includes('हिंदी') && resHi.transcript.includes('समझ'));
 });

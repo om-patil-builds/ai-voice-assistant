@@ -127,6 +127,9 @@ export class SocketClient {
     if (this.socket) {
       const sock = this.socket;
       this.socket = null;
+      sock.onmessage = null;
+      sock.onerror = null;
+      sock.onclose = null;
       if (sock.readyState === WebSocket.CONNECTING) {
         sock.onopen = () => {
           try {
@@ -135,8 +138,11 @@ export class SocketClient {
             // ignore
           }
         };
-      } else if (sock.readyState === WebSocket.OPEN) {
-        sock.close();
+      } else {
+        sock.onopen = null;
+        if (sock.readyState === WebSocket.OPEN) {
+          sock.close();
+        }
       }
     }
     this._setConnectionState('disconnected');
@@ -285,6 +291,18 @@ export class SocketClient {
   stop(turnId) {
     return this.send({
       type: 'stop',
+      turnId,
+    });
+  }
+
+  /**
+   * Notify server that all queued segments for a turn finished playing
+   * @param {string} turnId
+   */
+  playbackComplete(turnId) {
+    if (!turnId) return false;
+    return this.send({
+      type: 'playback_complete',
       turnId,
     });
   }

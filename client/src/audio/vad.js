@@ -205,6 +205,8 @@ registerProcessor('vad-processor', VadProcessor);
       }).catch(err => {
         console.error('Failed to load AudioWorklet:', err);
         this.onError(err);
+      }).finally(() => {
+        URL.revokeObjectURL(workletUrl);
       });
     } catch (err) {
       console.error('Failed to start VoiceActivityDetector:', err);

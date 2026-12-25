@@ -21,7 +21,8 @@ const MARATHI_DEVANAGARI_WORDS = new Set([
   'होते', 'होती', 'होता', 'होतो', 'झाले', 'झाली', 'झाला', 'झालेला', 'झालेलं',
   'नमस्कार', 'धन्यवाद', 'कृपया', 'मित्रा', 'छान', 'बरोबर', 'होय', 'स्टॅक', 'करायचे', 'असावे',
   'पुढे', 'बोला', 'थांबा', 'थांब', 'परत', 'पुन्हा', 'सुरू', 'ठेवा',
-  'आपण', 'वापरून', 'वापर', 'शकतो', 'शकते', 'शकतात', 'करणे', 'करायला', 'होईल', 'करणार', 'करतो', 'करते', 'माहिती', 'देऊ'
+  'आपण', 'वापरून', 'वापर', 'शकतो', 'शकते', 'शकतात', 'करणे', 'करायला', 'होईल', 'करणार', 'करतो', 'करते', 'माहिती', 'देऊ',
+  'तुला', 'नसेल', 'मराठी', 'मराठीत', 'बोलू', 'समजते', 'कळते'
 ]);
 
 const MARATHI_SUFFIX_REGEX = /(?:च्या|ची|चे|चा|साठी|मुळे|कडून|प्रमाणे|बद्दल|विषयी)(?:\s|$|[.,!?;:])/;
@@ -40,11 +41,12 @@ const HINDI_DEVANAGARI_WORDS = new Set([
 const HINDI_SUFFIX_REGEX = /(?:के|की|का|को|से|में|पर)(?:\s|$|[.,!?;:])/;
 
 const MARATHI_ROMANIZED_WORDS = new Set([
-  'aahe', 'ahe', 'aahet', 'ahet', 'nahi', 'nahit', 'kay', 'kasa', 'kashi', 'kase', 'kasaa',
-  'kuthe', 'kadhi', 'kashala', 'mala', 'tula', 'aamhala', 'tumhala', 'tyala', 'tila',
-  'sanga', 'saanga', 'mhanje', 'mhanjhe', 'baddal', 'badal', 'vishayi', 'shikaycha', 'karaycha',
+  'aahe', 'ahe', 'ahi', 'aahet', 'ahet', 'nahi', 'naahi', 'nahit', 'kay', 'kaay', 'kasa', 'kashi', 'kase', 'kasaa',
+  'kuthe', 'kadhi', 'kashala', 'kon', 'kone', 'konti', 'mala', 'tula', 'aamhala', 'tumhala', 'tyala', 'tila',
+  'sanga', 'saanga', 'sang', 'mhanje', 'mhanjhe', 'baddal', 'badal', 'vishayi', 'shikaycha', 'karaycha',
   'zhale', 'zhaali', 'zhala', 'namaskar', 'mahiti', 'karto', 'karte', 'ahes', 'thamba', 'thamb',
-  'pudhe', 'bola', 'punha', 'parat', 'theva', 'suru'
+  'pudhe', 'bola', 'punha', 'parat', 'theva', 'suru', 'marathi', 'marathit', 'nasel', 'bolu', 'shakto', 'samajte',
+  'aapan', 'apan', 'bharata', 'bharatacha', 'pradhan', 'pantapradhan', 'prandtapradhahn', 'rajdhani'
 ]);
 
 const HINDI_ROMANIZED_WORDS = new Set([
